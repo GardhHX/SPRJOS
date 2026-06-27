@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Temukan Buku Berikutnya</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+  </head>
+  <body>
+    <main class="app-shell">
+      <aside class="sidebar">
+        <div>
+          <p class="eyebrow">Book Recommendatiosn</p>
+          <h1>Book Recommender System</h1>
+          </div>
+
+        <section class="control-panel">
+          <label for="book-search">Buku yang kamu suka</label>
+          <div class="input-row">
+            <input id="book-search" name="book_search" placeholder="Contoh: Harry Potter, The Hobbit, Dune" autocomplete="off">
+            <button id="search-button" type="button">Cari</button>
+          </div>
+        </section>
+
+        <section class="search-results" aria-label="Hasil pencarian">
+          <h2>Hasil Pencarian</h2>
+          <div id="search-list" class="search-list">
+            <p class="empty-state">Ketik judul, penulis, atau penerbit buku.</p>
+          </div>
+        </section>
+
+        <section class="samples" aria-label="Buku populer">
+          <h2>Buku Populer untuk Dicoba</h2>
+          <div class="starter-list">
+            {% for book in starter_books %}
+              <button class="starter-book" type="button" data-isbn="{{ book.isbn }}">
+                <span>{{ book.title }}</span>
+                <small>{{ book.author }}</small>
+              </button>
+            {% endfor %}
+          </div>
+        </section>
+
+      </aside>
+
+      <section class="content">
+        <header class="content-header">
+          <div>
+            <p class="eyebrow">Rekomendasi personal</p>
+            <h2 id="result-title">Pilih buku favoritmu</h2>
+          </div>
+          <p id="status-text">Rekomendasi akan muncul setelah kamu memilih buku.</p>
+        </header>
+
+        <section id="selected-book" class="selected-book" hidden></section>
+        <div id="notice" class="notice" hidden></div>
+        <div id="results" class="results" aria-live="polite">
+          <div class="welcome-panel">
+            <h3>Mulai dari satu buku yang kamu suka</h3>
+            <p>Cari judul buku, pilih salah satu hasilnya, lalu lihat 10 buku yang paling cocok untuk dibaca berikutnya.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      const searchInput = document.querySelector("#book-search");
+      const searchButton = document.querySelector("#search-button");
+      const searchList = document.querySelector("#search-list");
+      const resultTitle = document.querySelector("#result-title");
+      const statusText = document.querySelector("#status-text");
+      const selectedBook = document.querySelector("#selected-book");
+      const notice = document.querySelector("#notice");
+      const results = document.querySelector("#results");
+
+      function escapeHtml(value) {
+        return String(value ?? "")
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;")
+          .replaceAll("'", "&#039;");
+      }
+
+      function coverTemplate(book) {
+        return book.image
+          ? `<img src="${escapeHtml(book.image)}" alt="Cover ${escapeHtml(book.title)}" loading="lazy">`
+          : `<div class="cover-placeholder">No Cover</div>`;
+      }
+
+      function bookCardTemplate(book) {
+        return `
+          <article class="book-card">
+            <div class="cover">${coverTemplate(book)}</div>
+            <div class="book-info">
+              <div class="rank">#${book.rank}</div>
+              <h3>${escapeHtml(book.title)}</h3>
+              <p class="author">${escapeHtml(book.author)}</p>
+              <p class="meta">${escapeHtml(book.publisher)} · ${escapeHtml(book.year)}</p>
+              <p class="isbn">ISBN ${escapeHtml(book.isbn)}</p>
+            </div>
+          </article>
+        `;
+      }
+
+      function searchItemTemplate(book) {
+        return `
+          <button class="search-item" type="button" data-isbn="${escapeHtml(book.isbn)}">
+            <div class="mini-cover">${coverTemplate(book)}</div>
+            <span>
+              <strong>${escapeHtml(book.title)}</strong>
+              <small>${escapeHtml(book.author)} · ${escapeHtml(book.year)}</small>
+            </span>
+          </button>
+        `;
+      }
+
+      function selectedTemplate(book) {
+        return `
+          <div class="selected-cover">${coverTemplate(book)}</div>
+          <div>
+            <p class="eyebrow">Dipilih sebagai referensi</p>
+            <h3>${escapeHtml(book.title)}</h3>
+            <p>${escapeHtml(book.author)} · ${escapeHtml(book.publisher)} · ${escapeHtml(book.year)}</p>
+          </div>
+        `;
+      }
+
+      async function searchBooks() {
+        const query = searchInput.value.trim();
+        if (query.length < 2) {
+          searchList.innerHTML = `<p class="empty-state">Ketik minimal 2 huruf untuk mencari buku.</p>`;
+          return;
+        }
+
+        searchList.innerHTML = `<p class="empty-state">Mencari buku...</p>`;
+        const response = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
+        const data = await response.json();
+        if (!data.books.length) {
+          searchList.innerHTML = `<p class="empty-state">Buku tidak ditemukan. Coba judul atau penulis lain.</p>`;
+          return;
+        }
+
+        searchList.innerHTML = data.books.map(searchItemTemplate).join("");
+        bindBookButtons();
+      }
+
+      async function fetchRecommendations(isbn) {
+        statusText.textContent = "Mencari bacaan yang cocok...";
+        results.classList.add("loading");
+        notice.hidden = true;
+
+        try {
+          const response = await fetch(`/api/recommendations?isbn=${encodeURIComponent(isbn)}`);
+          const data = await response.json();
+          if (!response.ok) {
+            throw new Error(data.error || "Gagal mengambil rekomendasi.");
+          }
+
+          selectedBook.hidden = false;
+          selectedBook.innerHTML = selectedTemplate(data.selected_book);
+          resultTitle.textContent = "Buku yang cocok untuk kamu";
+          statusText.textContent = `Berdasarkan "${data.selected_book.title}" · Top-${data.top_k}`;
+          results.innerHTML = `
+            <section class="result-group">
+              <div class="group-header">
+                <h3>Rekomendasi bacaan berikutnya</h3>
+                <span>${data.recommendations.length} buku</span>
+              </div>
+              <div class="book-grid">
+                ${data.recommendations.map(bookCardTemplate).join("")}
+              </div>
+            </section>
+          `;
+        } catch (error) {
+          notice.hidden = false;
+          notice.textContent = error.message;
+          results.innerHTML = "";
+          statusText.textContent = "Terjadi kesalahan";
+        } finally {
+          results.classList.remove("loading");
+        }
+      }
+
+      function bindBookButtons() {
+        document.querySelectorAll("[data-isbn]").forEach((button) => {
+          button.addEventListener("click", () => fetchRecommendations(button.dataset.isbn));
+        });
+      }
+
+      searchButton.addEventListener("click", searchBooks);
+      searchInput.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          searchBooks();
+        }
+      });
+
+      bindBookButtons();
+    </script>
+  </body>
+</html>
